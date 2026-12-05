@@ -8,7 +8,8 @@
 // Shift+arrows, extending the selection), gg is Home and G is End. Keys
 // going into a text field (the path bar, a search, a rename) stay letters,
 // and so does every other letter: it still narrows the folder. A key that
-// is a shortcut of its own keeps it: K plays and pauses a video or a song in the preview.
+// is a shortcut of its own keeps it: K plays and pauses a video or a song
+// in the preview.
 class VimKeys : public QObject {
     Q_OBJECT
 
