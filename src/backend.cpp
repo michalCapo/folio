@@ -19,6 +19,7 @@
 #include <QUrl>
 #include <QtConcurrent>
 #include <cerrno>
+#include <cstring>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -509,9 +510,6 @@ void Backend::openItem(const QString &path) {
 }
 
 void Backend::mount(const QString &url, const QString &name, bool verified) {
-    // The two share the banner's busy text.
-    if (m_unlocking)
-        return;
     m_mountBare = QUrl(url).path().isEmpty() || QUrl(url).path() == "/";
     m_mountName = name;
     // Mounted already (by Folio or another app): straight there.
@@ -530,46 +528,21 @@ QString Backend::unlockTarget() const {
     return !home.isEmpty() && real.startsWith(home + "/") ? real : QString();
 }
 
-void Backend::openOwned(const QString &path) {
-    const QByteArray raw = QFile::encodeName(path);
-    struct stat st;
-    if (::lstat(raw.constData(), &st) != 0 || S_ISLNK(st.st_mode))
-        return;
-    const bool folder = S_ISDIR(st.st_mode);
-    if (st.st_uid == ::getuid()) {
-        const mode_t wanted = st.st_mode | S_IRUSR | (folder ? S_IWUSR | S_IXUSR : 0);
-        if (wanted != st.st_mode)
-            ::chmod(raw.constData(), wanted & 07777);
-    }
-    if (!folder)
-        return;
-    const auto names = QDir(path).entryList(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot);
-    for (const QString &name : names)
-        openOwned(path + '/' + name);
-}
-
 void Backend::unlock() {
-    const QString folder = unlockTarget();
-    if (!canUnlock() || folder.isEmpty())
+    if (!canUnlock())
         return;
+    const QString folder = unlockTarget();
     const QString shown = path();
     const QString name = QFileInfo(folder).fileName();
-    m_unlocking = true;
-    setBusy(tr("Unlocking %1…").arg(name));
-    // What the user owns opens by its owner bits, with no password, off the
-    // window's thread: a big folder takes a while. Then it's read again,
-    // whatever came of it, since part of it may have opened.
-    const auto openOwn = [this, folder, shown] {
-        QtConcurrent::run([folder] { openOwned(folder); }).then(this, [this, shown] {
-            m_unlocking = false;
-            setBusy({});
-            if (path() == shown)
-                m_folder.reload();
-        });
-    };
+    // A folder of the user's own goes by its owner bits, which an ACL entry
+    // for the same user doesn't reach: they're opened without a password.
+    // Only this folder: what's in it keeps the modes it was given.
+    const QByteArray raw = QFile::encodeName(folder);
     struct stat st;
-    if (::stat(QFile::encodeName(folder).constData(), &st) == 0 && st.st_uid == ::getuid()) {
-        openOwn();
+    if (::stat(raw.constData(), &st) == 0 && st.st_uid == ::getuid()) {
+        if (::chmod(raw.constData(), (st.st_mode | S_IRWXU) & 07777) != 0)
+            setMessage(tr("Couldn't unlock %1: %2").arg(name, QString::fromLocal8Bit(::strerror(errno))));
+        m_folder.reload();
         return;
     }
     // GVfs's admin backend can't serve a folder to Folio by path: it keeps
@@ -583,26 +556,36 @@ void Backend::unlock() {
     m_unlock = process;
     process->setProgram("pkexec");
     process->setArguments({"setfacl", "-R", "-P", "-m", user + ",d:" + user, "--", folder});
+    // Its busy text sits with the plugins' runs, so a mount meanwhile
+    // neither hides it nor clears it.
+    const int run = ++m_lastRun;
+    m_unlocking = run;
+    m_runs.append({run, tr("Unlocking %1…").arg(name)});
+    emit busyChanged();
+    const auto done = [this, run] {
+        m_unlocking = 0;
+        m_runs.removeIf([run](const auto &r) { return r.first == run; });
+        emit busyChanged();
+    };
     connect(process, &QProcess::finished, process, &QObject::deleteLater);
-    connect(process, &QProcess::finished, this, [this, process, name, openOwn](int code, QProcess::ExitStatus status) {
+    connect(process, &QProcess::finished, this, [this, process, name, shown, done](int code, QProcess::ExitStatus status) {
+        done();
         // 126 is pkexec's answer when the password prompt was dismissed.
-        if (status == QProcess::NormalExit && code == 126) {
-            m_unlocking = false;
-            setBusy({});
+        if (status == QProcess::NormalExit && code == 126)
             return;
-        }
         if (status != QProcess::NormalExit || code != 0) {
             const QString why = QString::fromLocal8Bit(process->readAllStandardError()).trimmed();
             setMessage(tr("Couldn't unlock %1: %2").arg(name, why.isEmpty() ? tr("access denied") : why));
         }
-        openOwn();
+        // Read again even after a failure: part of it may have opened.
+        if (path() == shown)
+            m_folder.reload();
     });
-    connect(process, &QProcess::errorOccurred, this, [this, process, name](QProcess::ProcessError error) {
+    connect(process, &QProcess::errorOccurred, this, [this, process, name, done](QProcess::ProcessError error) {
         if (error != QProcess::FailedToStart)
             return;
         process->deleteLater();
-        m_unlocking = false;
-        setBusy({});
+        done();
         setMessage(tr("Couldn't unlock %1: %2").arg(name, process->errorString()));
     });
     process->start();

@@ -112,14 +112,9 @@ public:
     // its real path says, links followed.
     Q_INVOKABLE void unlock();
     Q_INVOKABLE bool canUnlock() const {
-        return !m_unlocking && !m_mounter.busy() && m_folder.denied() && !m_folder.loading()
-               && !unlockTarget().isEmpty();
+        return !m_unlocking && m_folder.denied() && !m_folder.loading() && !unlockTarget().isEmpty();
     }
-    bool unlocking() const { return m_unlocking; }
-    // The ACL entry doesn't reach what the user owns, which goes by its
-    // owner bits: those get read, and for folders write and search, here
-    // and below. Links are left alone.
-    static void openOwned(const QString &path);
+    bool unlocking() const { return m_unlocking != 0; }
     Q_INVOKABLE void clearRecents();
     Q_INVOKABLE void showMessage(const QString &message) { setMessage(message); }
     // Good news that needs no answer ("Link copied"): shown for a few
@@ -269,7 +264,8 @@ private:
     // a bare server, which lands in the matching home folder.
     QString m_mountName;
     bool m_mountBare = false;
-    bool m_unlocking = false;
+    // The unlock running, by its run in m_runs; 0 when none is.
+    int m_unlocking = 0;
     QPointer<QProcess> m_unlock;
     // The plugin actions running, each with its busy text, oldest first.
     QList<std::pair<int, QString>> m_runs;
