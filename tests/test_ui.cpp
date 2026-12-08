@@ -1082,6 +1082,7 @@ private slots:
         root->setProperty("cursor", backend.folder()->indexOf("locked"));
         const QString expectedError = QObject::tr("You don't have permission to open this folder.");
         QTRY_VERIFY(insideModel->path() == locked && !insideModel->loading() && insideModel->error() == expectedError);
+        QVERIFY(insideModel->denied());
         QVERIFY(placeholder->isVisible());
         QCOMPARE(placeholder->property("text").toString(), expectedError);
         QVERIFY(placeholder->x() >= 0);
@@ -1092,6 +1093,7 @@ private slots:
         root->setProperty("cursor", backend.folder()->indexOf("readme.txt"));
         QTRY_VERIFY(insideModel->path().isEmpty());
         QVERIFY(insideModel->error().isEmpty());
+        QVERIFY(!insideModel->denied());
 
         // Selecting a genuinely empty folder still shows "Empty".
         root->setProperty("cursor", backend.folder()->indexOf("empty"));
@@ -1099,6 +1101,14 @@ private slots:
         QVERIFY(insideModel->error().isEmpty());
         QVERIFY(placeholder->isVisible());
         QCOMPARE(placeholder->property("text").toString(), QString("Empty"));
+
+        // The folder shown can be unlocked when it's denied and inside home.
+        QVERIFY(!backend.canUnlock());
+        backend.navigate(locked);
+        QTRY_VERIFY(backend.folder()->denied());
+        QVERIFY(backend.canUnlock());
+        backend.navigate("/");
+        QVERIFY(!backend.canUnlock());
     }
 
     // The list's tree: a folder opened in place lists its items under it a

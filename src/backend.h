@@ -102,6 +102,12 @@ public:
     Q_INVOKABLE void perform(const QString &plugin, const QString &action, const QStringList &paths,
                              const QString &target = {});
     Q_INVOKABLE void dismissMessage();
+    // Gives the user lasting access to the folder shown, which they may not
+    // open, once Omarchy has the password: an ACL entry for them on it and
+    // everything in it, and a default one for what's made there later.
+    // Only inside home, where the folder is the user's own business.
+    Q_INVOKABLE void unlock();
+    Q_INVOKABLE bool canUnlock() const;
     Q_INVOKABLE void clearRecents();
     Q_INVOKABLE void showMessage(const QString &message) { setMessage(message); }
     // Good news that needs no answer ("Link copied"): shown for a few
@@ -250,6 +256,7 @@ private:
     // a bare server, which lands in the matching home folder.
     QString m_mountName;
     bool m_mountBare = false;
+    bool m_unlocking = false;
     // The plugin actions running, each with its busy text, oldest first.
     QList<std::pair<int, QString>> m_runs;
     int m_lastRun = 0;

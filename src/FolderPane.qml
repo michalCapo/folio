@@ -579,6 +579,16 @@ FocusScope {
                     color: theme.brightForeground
                     elide: Text.ElideRight
                 }
+                // A folder in home the user may not open can be unlocked
+                // with the password, which Omarchy asks for.
+                PlainButton {
+                    visible: bannerText.text === backend.folder.error && backend.folder.denied
+                             && backend.path.length > 0 && !backend.busy && backend.canUnlock()
+                    focusPolicy: Qt.NoFocus
+                    implicitHeight: Math.max(Math.round(28 * theme.textScale), Math.ceil(implicitContentHeight) + 8)
+                    text: qsTr("Unlock")
+                    onClicked: backend.unlock()
+                }
                 // File work can be stopped where it's shown. A click leaves
                 // the keyboard with the files, since the button goes once
                 // the work stops.

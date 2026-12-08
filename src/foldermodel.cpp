@@ -979,7 +979,7 @@ QVector<FolderModel::Entry> FolderModel::list(const QString &path, bool showHidd
     if (!dir) {
         if (error) {
             if (errno == EACCES || errno == EPERM)
-                *error = QObject::tr("You don't have permission to open this folder.");
+                *error = deniedError();
             else
                 *error = QObject::tr("This folder no longer exists.");
         }
@@ -2582,6 +2582,10 @@ void FolderModel::setLoading(bool loading) {
         return;
     m_loading = loading;
     emit loadingChanged();
+}
+
+QString FolderModel::deniedError() {
+    return QObject::tr("You don't have permission to open this folder.");
 }
 
 void FolderModel::setError(const QString &error) {

@@ -521,6 +521,48 @@ void Backend::mount(const QString &url, const QString &name, bool verified) {
     m_mounter.mount(url, verified);
 }
 
+bool Backend::canUnlock() const {
+    return path().startsWith(m_home + "/") && !m_unlocking;
+}
+
+void Backend::unlock() {
+    if (!canUnlock())
+        return;
+    // GVfs's admin backend can't serve a folder to Folio by path: it keeps
+    // root's files away from FUSE. So the folder is opened up instead, by
+    // setfacl run as root through pkexec, whose password Omarchy asks for.
+    const QString folder = path();
+    const QString name = QFileInfo(folder).fileName();
+    const QString user = "u:" + QString::number(getuid()) + ":rwX";
+    auto *process = new QProcess(this);
+    process->setProgram("pkexec");
+    process->setArguments({"setfacl", "-R", "-m", user, "-m", "d:" + user, "--", folder});
+    m_unlocking = true;
+    setBusy(tr("Unlocking %1…").arg(name));
+    connect(process, &QProcess::finished, this, [this, process, folder, name](int code, QProcess::ExitStatus status) {
+        process->deleteLater();
+        m_unlocking = false;
+        setBusy({});
+        // 126 is pkexec's answer when the password prompt was dismissed.
+        if (status == QProcess::NormalExit && code == 0) {
+            if (path() == folder)
+                m_folder.reload();
+        } else if (status != QProcess::NormalExit || code != 126) {
+            const QString why = QString::fromLocal8Bit(process->readAllStandardError()).trimmed();
+            setMessage(tr("Couldn't unlock %1: %2").arg(name, why.isEmpty() ? tr("access denied") : why));
+        }
+    });
+    connect(process, &QProcess::errorOccurred, this, [this, process, name](QProcess::ProcessError error) {
+        if (error != QProcess::FailedToStart)
+            return;
+        process->deleteLater();
+        m_unlocking = false;
+        setBusy({});
+        setMessage(tr("Couldn't unlock %1: %2").arg(name, tr("pkexec isn't installed")));
+    });
+    process->start();
+}
+
 void Backend::arrive(const QString &folder) {
     // A bare server lands in the matching home folder when the other
     // machine has one, which among one person's machines it usually does.

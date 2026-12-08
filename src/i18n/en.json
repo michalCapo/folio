@@ -157,6 +157,7 @@
   "Couldn't save the pin order to %1.": "Couldn't save the pin order to %1.",
   "Couldn't save the pin to %1.": "Couldn't save the pin to %1.",
   "Couldn't start a terminal: xdg-terminal-exec isn't installed.": "Couldn't start a terminal: xdg-terminal-exec isn't installed.",
+  "Couldn't unlock %1: %2": "Couldn't unlock %1: %2",
   "Couldn't unmount %1: %2": "Couldn't unmount %1: %2",
   "Created": "Created",
   "Cut": "Cut",
@@ -507,6 +508,8 @@
     "other": "Undoing %L1 of %Ln items…"
   },
   "Undoing…": "Undoing…",
+  "Unlock": "Unlock",
+  "Unlocking %1…": "Unlocking %1…",
   "Unmount": "Unmount",
   "Unpin": "Unpin",
   "Unpin from the sidebar": "Unpin from the sidebar",
@@ -521,6 +524,7 @@
   "Works with Mac, Windows and Linux, and holds big files.": "Works with Mac, Windows and Linux, and holds big files.",
   "You don't have permission to open this folder.": "You don't have permission to open this folder.",
   "Zoom in / out": "Zoom in / out",
+  "access denied": "access denied",
   "and %Ln more": {
     "one": "and %Ln more",
     "other": "and %Ln more"
@@ -531,6 +535,7 @@
   "file not found": "file not found",
   "incorrect password": "incorrect password",
   "invalid file format": "invalid file format",
+  "pkexec isn't installed": "pkexec isn't installed",
   "right-click": "right-click",
   "type a name": "type a name",
   "unknown error": "unknown error",
