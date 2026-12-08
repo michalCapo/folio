@@ -551,7 +551,7 @@ FocusScope {
                                      Math.ceil(bannerRow.implicitHeight) + (showingWork ? progressTrack.height + 4 : 4))
             visible: bannerText.text.length > 0
             clip: true
-            color: backend.message.length > 0 || backend.folder.error.length > 0 ? Qt.alpha(theme.red, 0.14) : Qt.alpha(theme.accent, 0.10)
+            color: backend.message.length > 0 || (backend.folder.error.length > 0 && !backend.unlocking) ? Qt.alpha(theme.red, 0.14) : Qt.alpha(theme.accent, 0.10)
 
             // Subtle banner sweep behind determinate file work, reinforcing
             // the bar along the bottom edge.
@@ -575,15 +575,15 @@ FocusScope {
                 FolioText {
                     id: bannerText
                     Layout.fillWidth: true
-                    text: backend.message || backend.folder.error || (slowWork.shown ? slowWork.working || slowWork.last : "") || backend.notice
+                    text: backend.message || (backend.unlocking ? backend.busy : "") || backend.folder.error || (slowWork.shown ? slowWork.working || slowWork.last : "") || backend.notice
                     color: theme.brightForeground
                     elide: Text.ElideRight
                 }
                 // A folder in home the user may not open can be unlocked
                 // with the password, which Omarchy asks for.
                 PlainButton {
-                    visible: bannerText.text === backend.folder.error && backend.folder.denied
-                             && backend.path.length > 0 && !backend.busy && backend.canUnlock()
+                    visible: bannerText.text === backend.folder.error && backend.folder.denied && !backend.folder.loading
+                             && !backend.busy && backend.path.length > 0 && backend.canUnlock()
                     focusPolicy: Qt.NoFocus
                     implicitHeight: Math.max(Math.round(28 * theme.textScale), Math.ceil(implicitContentHeight) + 8)
                     text: qsTr("Unlock")

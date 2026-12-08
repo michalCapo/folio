@@ -1998,6 +1998,10 @@ void FolderModel::reload() {
         for (const QString &dir : trashDirs.mid(1))
             if (!m_watcher.directories().contains(dir + "/files"))
                 m_watcher.addPath(dir + "/files");
+        // A folder that couldn't be read couldn't be watched either; once
+        // it can (unlocked), it is.
+        if (error.isEmpty() && !isView(m_path) && !m_watcher.directories().contains(m_path))
+            m_watcher.addPath(m_path);
         setError(error);
         setLoading(false);
         emit loaded();
@@ -2592,5 +2596,7 @@ void FolderModel::setError(const QString &error) {
     if (error == m_error)
         return;
     m_error = error;
+    // Told apart as it's set, in the language it was said in.
+    m_denied = !error.isEmpty() && error == deniedError();
     emit errorChanged();
 }

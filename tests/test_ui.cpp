@@ -1102,13 +1102,45 @@ private slots:
         QVERIFY(placeholder->isVisible());
         QCOMPARE(placeholder->property("text").toString(), QString("Empty"));
 
-        // The folder shown can be unlocked when it's denied and inside home.
+        // The folder shown can be unlocked when it's denied and inside home,
+        // by its real path: a link in home to a folder elsewhere isn't.
         QVERIFY(!backend.canUnlock());
         backend.navigate(locked);
-        QTRY_VERIFY(backend.folder()->denied());
+        QTRY_VERIFY(backend.folder()->denied() && !backend.folder()->loading());
         QVERIFY(backend.canUnlock());
+        // The user's own folder opens by its owner bits, with no password.
+        backend.unlock();
+        QVERIFY(backend.unlocking());
+        QTRY_VERIFY(!backend.unlocking() && !backend.folder()->loading());
+        QVERIFY(!backend.folder()->denied());
+        QVERIFY(!backend.canUnlock());
         backend.navigate("/");
         QVERIFY(!backend.canUnlock());
+        QTemporaryDir elsewhere;
+        QVERIFY(elsewhere.isValid());
+        QVERIFY(QDir().mkdir(elsewhere.filePath("private")));
+        QVERIFY(QFile::link(elsewhere.path(), home.filePath("alias")));
+        backend.navigate(home.filePath("alias/private"));
+        QTRY_COMPARE(backend.path(), home.filePath("alias/private"));
+        QVERIFY(!backend.canUnlock());
+
+        // What the user owns opens by its owner bits, which the ACL entry
+        // doesn't change: the folder and what's in it, links left alone.
+        write(home.filePath("outside.txt"), "x");
+        ::chmod(QFile::encodeName(locked).constData(), 0700);
+        QVERIFY(QDir().mkdir(locked + "/sub"));
+        write(locked + "/sub/note.txt", "x");
+        QVERIFY(QFile::link(home.filePath("outside.txt"), locked + "/sub/link"));
+        ::chmod(QFile::encodeName(home.filePath("outside.txt")).constData(), 0000);
+        ::chmod(QFile::encodeName(locked + "/sub/note.txt").constData(), 0000);
+        ::chmod(QFile::encodeName(locked + "/sub").constData(), 0000);
+        ::chmod(QFile::encodeName(locked).constData(), 0000);
+        Backend::openOwned(locked);
+        QVERIFY(QFileInfo(locked).isReadable());
+        QVERIFY(QFileInfo(locked + "/sub/note.txt").isReadable());
+        QVERIFY(!QFileInfo(locked + "/sub/note.txt").isWritable());
+        QVERIFY(!QFileInfo(home.filePath("outside.txt")).isReadable());
+        ::chmod(QFile::encodeName(home.filePath("outside.txt")).constData(), 0644);
     }
 
     // The list's tree: a folder opened in place lists its items under it a

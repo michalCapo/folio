@@ -98,7 +98,7 @@ public:
     int count() const { return m_entries.size(); }
     bool loading() const { return m_loading; }
     QString error() const { return m_error; }
-    bool denied() const { return !m_error.isEmpty() && m_error == deniedError(); }
+    bool denied() const { return m_denied; }
     static QString deniedError();
     bool showHidden() const { return m_showHidden; }
     void setShowHidden(bool show);
@@ -302,6 +302,7 @@ private:
     bool m_loading = false;
     bool m_parsing = false;
     QString m_error;
+    bool m_denied = false;
     bool m_showHidden = false;
     QString m_sort = "name";
     bool m_foldersFirst = false;

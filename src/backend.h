@@ -2,6 +2,7 @@
 
 #include <QCache>
 #include <QObject>
+#include <QPointer>
 #include <QProcess>
 #include <QStringList>
 #include <QTimer>
@@ -32,6 +33,8 @@ class Backend : public QObject {
     Q_PROPERTY(QString notice READ notice NOTIFY noticeChanged)
     Q_PROPERTY(QString busy READ busy NOTIFY busyChanged)
     Q_PROPERTY(bool previewing READ previewing NOTIFY previewingChanged)
+    // Unlocking the folder shown; its busy text says so.
+    Q_PROPERTY(bool unlocking READ unlocking NOTIFY busyChanged)
     // What the details column shows beyond the listing, for the item last
     // given to describe(), once they've been read in the background: a
     // picture's dimensions, a text's opening lines, an archive's names, or
@@ -104,10 +107,19 @@ public:
     Q_INVOKABLE void dismissMessage();
     // Gives the user lasting access to the folder shown, which they may not
     // open, once Omarchy has the password: an ACL entry for them on it and
-    // everything in it, and a default one for what's made there later.
-    // Only inside home, where the folder is the user's own business.
+    // everything in it, and a default one that new items usually inherit.
+    // Only inside home, where the folder is the user's own business, as
+    // its real path says, links followed.
     Q_INVOKABLE void unlock();
-    Q_INVOKABLE bool canUnlock() const;
+    Q_INVOKABLE bool canUnlock() const {
+        return !m_unlocking && !m_mounter.busy() && m_folder.denied() && !m_folder.loading()
+               && !unlockTarget().isEmpty();
+    }
+    bool unlocking() const { return m_unlocking; }
+    // The ACL entry doesn't reach what the user owns, which goes by its
+    // owner bits: those get read, and for folders write and search, here
+    // and below. Links are left alone.
+    static void openOwned(const QString &path);
     Q_INVOKABLE void clearRecents();
     Q_INVOKABLE void showMessage(const QString &message) { setMessage(message); }
     // Good news that needs no answer ("Link copied"): shown for a few
@@ -205,6 +217,7 @@ signals:
     void activateRequested();
 
 private:
+    QString unlockTarget() const;
     enum class Arrival { First, Unselected, Picked, LeftBehind };
 
     static QString gvfsRoot();
@@ -257,6 +270,7 @@ private:
     QString m_mountName;
     bool m_mountBare = false;
     bool m_unlocking = false;
+    QPointer<QProcess> m_unlock;
     // The plugin actions running, each with its busy text, oldest first.
     QList<std::pair<int, QString>> m_runs;
     int m_lastRun = 0;
