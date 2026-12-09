@@ -6175,6 +6175,13 @@ private slots:
         QVERIFY(QFile::link("../..", root + "/inner/up"));
         QVERIFY(QFile::link("..", root + "/inner/loop"));
 
+        // Only a helper root put there, in folders only root can change, is
+        // run as root.
+        QCOMPARE(Unlocked::untrusted("/usr/bin/bash"), QString());
+        QCOMPARE(Unlocked::untrusted(FOLIO_UNLOCK_HELPER_BUILT),
+                 QString("%1 could be changed by someone other than root.").arg(FOLIO_UNLOCK_HELPER_BUILT));
+        QCOMPARE(Unlocked::untrusted(home.filePath("missing")), QString("%1 isn't installed.").arg(home.filePath("missing")));
+
         FileOps::forgetHistory();
         Unlocked::command = {FOLIO_UNLOCK_HELPER_BUILT};
         const auto cleanup = qScopeGuard([] { Unlocked::command.clear(); });

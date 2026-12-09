@@ -72,6 +72,12 @@ public:
     static QString shareable(const QString &path, QString *problem);
     static bool isCopy(const QString &path);
 
+    // Why the helper at `path` mustn't be run as root, or empty when it may:
+    // it's a file only root could have put there, in folders only root
+    // can change, so no program of the user's can swap it before the
+    // password is typed.
+    static QString untrusted(const QString &path);
+
     // Ends every helper and removes the copies: when Folio quits, and in
     // tests.
     static void stopAll();

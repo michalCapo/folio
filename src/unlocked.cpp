@@ -319,6 +319,13 @@ void Unlocked::start(const QString &shown, const QString &real, QObject *context
         if (guard)
             done(problem, dismissed);
     };
+    const QString helper = QStringLiteral(FOLIO_UNLOCK_HELPER);
+    if (command.isEmpty()) {
+        if (const QString problem = untrusted(helper); !problem.isEmpty()) {
+            answer(problem, false);
+            return;
+        }
+    }
     // What Folio reads from the folder stays in Folio: no other program of
     // the user's may look into its memory from here on, and none may be
     // doing so already.
@@ -348,7 +355,7 @@ void Unlocked::start(const QString &shown, const QString &real, QObject *context
     };
 
     auto *process = new QProcess(instance());
-    const QStringList run = command.isEmpty() ? QStringList{"pkexec", QStringLiteral(FOLIO_UNLOCK_HELPER)} : command;
+    const QStringList run = command.isEmpty() ? QStringList{"pkexec", helper} : command;
     process->setProgram(run.first());
     process->setArguments(run.mid(1) << session->real);
     process->setStandardOutputFile(QProcess::nullDevice());
@@ -413,6 +420,19 @@ void Unlocked::start(const QString &shown, const QString &real, QObject *context
     });
     process->start();
     ::close(theirs);
+}
+
+QString Unlocked::untrusted(const QString &path) {
+    struct stat st;
+    if (::lstat(QFile::encodeName(path).constData(), &st) != 0 || !S_ISREG(st.st_mode))
+        return tr("%1 isn't installed.").arg(path);
+    for (QString at = path;; at = QFileInfo(at).path()) {
+        if (::lstat(QFile::encodeName(at).constData(), &st) != 0 || st.st_uid != 0 || (st.st_mode & (S_IWGRP | S_IWOTH))
+            || S_ISLNK(st.st_mode))
+            return tr("%1 could be changed by someone other than root.").arg(at);
+        if (at == "/")
+            return {};
+    }
 }
 
 bool Unlocked::covers(const QString &path) {
