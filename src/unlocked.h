@@ -54,6 +54,10 @@ public:
     static bool rename(const QString &from, const QString &to);
     // For good: a folder goes with all it holds.
     static bool remove(const QString &path);
+    // What the regular file open as `fd` holds takes the place of the
+    // regular file at `path`, whole or not at all, with its owner,
+    // permissions and attributes.
+    static bool replace(const QString &path, int fd);
 
     // Whether `path` is a folder, an unlocked one's items included.
     static bool isFolder(const QString &path);
@@ -69,8 +73,15 @@ public:
     // A file another app can open: `path` itself, or for an unlocked one a
     // copy in a folder of Folio's own under XDG_RUNTIME_DIR, which goes when
     // Folio quits. Empty, with `problem` saying why, when it can't be made.
-    static QString shareable(const QString &path, QString *problem);
+    // Each time the copy of a file changes (saved in Vim, say), the change
+    // is written back to the file, while Folio runs; `unsaved` gets, on
+    // `context`'s thread, why one couldn't be.
+    static QString shareable(const QString &path, QString *problem, QObject *context = nullptr,
+                             const std::function<void(const QString &)> &unsaved = {});
     static bool isCopy(const QString &path);
+    // Writes back what changed in the copies and hasn't been yet, waiting
+    // for it: before Folio quits, and in tests.
+    static void saveCopies();
 
     // Why the helper at `path` mustn't be run as root, or empty when it may:
     // it's a file only root could have put there, in folders only root

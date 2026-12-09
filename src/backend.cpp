@@ -422,7 +422,8 @@ void Backend::open(const QString &path) {
     }
     // The desktop's default app for the type, or for the nearest type it
     // belongs to.
-    if (const QString problem = FileOps::openInDefaultApp(path); !problem.isEmpty())
+    if (const QString problem = FileOps::openInDefaultApp(path, this, [this](const QString &unsaved) { setMessage(unsaved); });
+        !problem.isEmpty())
         setMessage(problem);
 }
 

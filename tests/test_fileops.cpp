@@ -14,6 +14,7 @@
 #include <QtConcurrent>
 
 #include <algorithm>
+#include <cstdio>
 #include <random>
 #include <sys/stat.h>
 #include <thread>
@@ -6301,6 +6302,75 @@ private slots:
         QCOMPARE(QFileInfo(QFileInfo(copy).absolutePath()).absolutePath(), QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation)
                      + "/folio-unlocked-" + QString::number(QCoreApplication::applicationPid()));
         QCOMPARE(Unlocked::shareable(out.filePath("renamed.txt"), &problem), out.filePath("renamed.txt"));
+
+        // What the app saves in the copy goes back to the file, whole, with
+        // the file's permissions: written into the copy, or as a new file
+        // put in its place, as Vim does.
+        const QString original = root + "/renamed.txt";
+        QVERIFY(QFile::setPermissions(original, QFile::ReadOwner | QFile::WriteOwner | QFile::ReadGroup));
+        QStringList unsaved;
+        QObject reporter;
+        const QString edited = Unlocked::shareable(original, &problem, &reporter,
+                                                   [&unsaved](const QString &said) { unsaved << said; });
+        QVERIFY2(Unlocked::isCopy(edited), qPrintable(problem));
+        {
+            QFile file(edited);
+            QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            file.write("written in");
+        }
+        QTRY_COMPARE(contents(original), QByteArray("written in"));
+        {
+            QFile file(QFileInfo(edited).absolutePath() + "/4913");
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write("put in its place");
+        }
+        QVERIFY(std::rename(QFile::encodeName(QFileInfo(edited).absolutePath() + "/4913").constData(),
+                            QFile::encodeName(edited).constData()) == 0);
+        QTRY_COMPARE(contents(original), QByteArray("put in its place"));
+        struct stat kept;
+        QVERIFY(::stat(QFile::encodeName(original).constData(), &kept) == 0);
+        QCOMPARE(kept.st_mode & 0777, mode_t(0640));
+        QCOMPARE(QDir(root).entryList({".folio-*"}, QDir::Files | QDir::Hidden), QStringList());
+        QVERIFY(unsaved.isEmpty());
+
+        // A link put in the copy's place isn't followed out.
+        QVERIFY(QFile::remove(edited));
+        QVERIFY(QFile::link(outside.filePath("other.txt"), edited));
+        QTest::qWait(700);
+        QCOMPARE(contents(original), QByteArray("put in its place"));
+        QVERIFY(QFile::remove(edited));
+
+        // Nor is a change made to the file meanwhile written over: it's said.
+        {
+            QFile file(original);
+            QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            file.write("changed meanwhile");
+        }
+        {
+            QFile file(edited);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write("too late");
+        }
+        QTRY_COMPARE(unsaved.size(), 1);
+        QCOMPARE(unsaved.first(), QString("renamed.txt changed in the unlocked folder after it was opened, so the "
+                                          "changes weren't saved there."));
+        QCOMPARE(contents(original), QByteArray("changed meanwhile"));
+
+        // What's saved just before Folio quits isn't lost, and what's
+        // written back is never set-user-ID.
+        QVERIFY(::chmod(QFile::encodeName(original).constData(), 04750) == 0);
+        const QString last = Unlocked::shareable(original, &problem, &reporter, [](const QString &) {});
+        QVERIFY2(Unlocked::isCopy(last), qPrintable(problem));
+        {
+            QFile file(last);
+            QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            file.write("saved at the end");
+        }
+        Unlocked::saveCopies();
+        QCOMPARE(contents(original), QByteArray("saved at the end"));
+        QVERIFY(::stat(QFile::encodeName(original).constData(), &kept) == 0);
+        QCOMPARE(kept.st_mode & 07777, mode_t(0750));
+        QCOMPARE(QDir(root).entryList({".folio-*"}, QDir::Files | QDir::Hidden), QStringList());
 
         // Closing Folio's end ends the helper at once, and the copies go.
         QElapsedTimer stopping;

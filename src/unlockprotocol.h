@@ -21,6 +21,10 @@ enum : char {
     MakeFolder = 'M',
     Rename = 'N',  // from, to: never over an item that's there
     Remove = 'D',  // path: a file, a link, or a folder with all it holds
+    // path, with a regular file's descriptor attached: what it holds takes
+    // the place of that regular file, whole or not at all, keeping its
+    // owner, permissions and attributes.
+    Replace = 'W',
     // With the end of a new socket pair attached, and no path: another
     // helper answers on it, so a long request doesn't hold up the others.
     Connect = 'C',

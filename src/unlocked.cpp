@@ -5,12 +5,15 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QFileSystemWatcher>
 #include <QMutex>
 #include <QWaitCondition>
 #include <QPointer>
 #include <QProcess>
 #include <QSocketNotifier>
 #include <QStandardPaths>
+#include <QThreadPool>
+#include <QTimer>
 #include <cerrno>
 #include <csignal>
 #include <cstring>
@@ -190,7 +193,7 @@ int exchange(int fd, const QByteArray &packet, int passing, const std::function<
 // Asks the helper; each 'E' goes to `each`, and a descriptor sent with 'K'
 // to `received`. False with errno set when it fails.
 bool ask(const QString &path, char op, const QStringList &more = {},
-         const std::function<void(Unlocked::Item &&)> &each = {}, int *received = nullptr) {
+         const std::function<void(Unlocked::Item &&)> &each = {}, int *received = nullptr, int passing = -1) {
     QString relative;
     const auto session = find(path, &relative);
     if (!session) {
@@ -216,7 +219,7 @@ bool ask(const QString &path, char op, const QStringList &more = {},
         errno = EIO;
         return false;
     }
-    const int result = exchange(fd, packet, -1, each, received);
+    const int result = exchange(fd, packet, passing, each, received);
     giveBack(*session, fd);
     if (result < 0) {
         lose(session);
@@ -284,6 +287,125 @@ void watchCopies(const QString &root) {
         if (pid < 0)
             ::close(pipe[1]);
     });
+}
+
+// A copy of a file another app was given, whose changes go back to it.
+struct Copy {
+    QString copy, folder, original;
+    // The original when the copy was made or last written back, the copy
+    // then, and the copy when it last couldn't be written back. Guarded by
+    // copiesLock.
+    struct stat source{}, seen{}, tried{};
+    // The drive Folio's copies are on: a copy found elsewhere (its folder
+    // swapped for a link) isn't read, as a drive that never answers would
+    // hold Folio up.
+    dev_t device = 0;
+    QPointer<QObject> context;
+    std::function<void(const QString &)> unsaved;
+    // On the main thread: an editor's save is a few steps (a new file, a
+    // rename, a backup removed), so it's looked at once they've settled.
+    QTimer *settle = nullptr;
+};
+
+QMutex copiesLock;
+QList<std::shared_ptr<Copy>> copies;
+
+bool same(const struct stat &a, const struct stat &b) {
+    return a.st_dev == b.st_dev && a.st_ino == b.st_ino && a.st_size == b.st_size
+           && a.st_mtim.tv_sec == b.st_mtim.tv_sec && a.st_mtim.tv_nsec == b.st_mtim.tv_nsec
+           && a.st_ctim.tv_sec == b.st_ctim.tv_sec && a.st_ctim.tv_nsec == b.st_ctim.tv_nsec;
+}
+
+// One at a time, in the order they're asked for.
+QThreadPool &savers() {
+    static QThreadPool *pool = [] {
+        auto *made = new QThreadPool(Unlocked::instance());
+        made->setMaxThreadCount(1);
+        return made;
+    }();
+    return *pool;
+}
+
+// Writes the copy back when it changed since it was last written back. A
+// copy that isn't there (an editor between its steps), isn't a regular file
+// of the user's or is a link waits for its next change. One that couldn't
+// be is said once, and tried again only when it changes or `last`, as Folio
+// quits.
+void save(const std::shared_ptr<Copy> &copy, bool last = false) {
+    const int fd = ::open(QFile::encodeName(copy->copy).constData(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0)
+        return;
+    struct stat now;
+    struct stat source;
+    {
+        QMutexLocker locker(&copiesLock);
+        if (::fstat(fd, &now) != 0 || !S_ISREG(now.st_mode) || now.st_uid != ::getuid() || now.st_dev != copy->device
+            || same(now, copy->seen) || (!last && same(now, copy->tried))) {
+            ::close(fd);
+            return;
+        }
+        source = copy->source;
+    }
+    const QString name = QFileInfo(copy->original).fileName();
+    const auto couldnt = [&name] {
+        return Unlocked::tr("Couldn't save %1 in the unlocked folder: %2")
+            .arg(name, QString::fromLocal8Bit(::strerror(errno)));
+    };
+    QString problem;
+    Unlocked::Item item;
+    if (!Unlocked::stat(copy->original, &item) || !item.ok)
+        problem = couldnt();
+    else if (!same(item.st, source))
+        problem = Unlocked::tr("%1 changed in the unlocked folder after it was opened, so the changes weren't saved there.")
+                      .arg(name);
+    else if (!Unlocked::replace(copy->original, fd))
+        problem = couldnt();
+    else if (Unlocked::stat(copy->original, &item) && item.ok) {
+        QMutexLocker locker(&copiesLock);
+        copy->source = item.st;
+    }
+    ::close(fd);
+    {
+        QMutexLocker locker(&copiesLock);
+        (problem.isEmpty() ? copy->seen : copy->tried) = now;
+    }
+    // Said on the main thread, where the context lives, if it still does.
+    if (!problem.isEmpty() && copy->unsaved)
+        QMetaObject::invokeMethod(Unlocked::instance(), [context = copy->context, unsaved = copy->unsaved, problem] {
+            if (context)
+                unsaved(problem);
+        });
+}
+
+QFileSystemWatcher *copyWatcher() {
+    static QFileSystemWatcher *watcher = [] {
+        auto *made = new QFileSystemWatcher(Unlocked::instance());
+        const auto changed = [](const QString &path) {
+            QMutexLocker locker(&copiesLock);
+            for (const auto &copy : std::as_const(copies))
+                if (copy->settle && (copy->copy == path || copy->folder == path))
+                    copy->settle->start();
+        };
+        QObject::connect(made, &QFileSystemWatcher::fileChanged, made, changed);
+        QObject::connect(made, &QFileSystemWatcher::directoryChanged, made, changed);
+        return made;
+    }();
+    return watcher;
+}
+
+// On the main thread: the copy's folder is watched for an editor that
+// writes a new file in its place, and the copy for one that writes into it.
+void watch(const std::shared_ptr<Copy> &copy) {
+    copy->settle = new QTimer(Unlocked::instance());
+    copy->settle->setSingleShot(true);
+    copy->settle->setInterval(300);
+    QObject::connect(copy->settle, &QTimer::timeout, Unlocked::instance(), [copy] {
+        // A new file in its place isn't watched yet.
+        if (QFileInfo::exists(copy->copy))
+            copyWatcher()->addPath(copy->copy);
+        savers().start([copy] { save(copy); });
+    });
+    copyWatcher()->addPaths({copy->folder, copy->copy});
 }
 
 // Whether something is tracing Folio, which could read what it shows.
@@ -486,6 +608,13 @@ bool Unlocked::remove(const QString &path) {
     return removed;
 }
 
+bool Unlocked::replace(const QString &path, int fd) {
+    const bool replaced = ask(path, P::Replace, {}, {}, nullptr, fd);
+    if (replaced)
+        emit instance()->changed();
+    return replaced;
+}
+
 bool Unlocked::isFolder(const QString &path) {
     if (!covers(path))
         return QFileInfo(path).isDir();
@@ -585,9 +714,17 @@ bool Unlocked::copyOut(const QString &from, const QString &to, QString *error, c
     return true;
 }
 
-QString Unlocked::shareable(const QString &path, QString *problem) {
+QString Unlocked::shareable(const QString &path, QString *problem, QObject *context,
+                            const std::function<void(const QString &)> &unsaved) {
     if (!covers(path))
         return path;
+    // As it was before it's copied: a change made to it meanwhile isn't
+    // written over.
+    Item original;
+    if (!stat(path, &original) || !original.ok) {
+        *problem = QObject::tr("Couldn't read %1.").arg(QFileInfo(path).fileName());
+        return {};
+    }
     sweepCopies();
     const QString root = copiesRoot();
     QDir().mkpath(root);
@@ -606,7 +743,39 @@ QString Unlocked::shareable(const QString &path, QString *problem) {
         *problem = error;
         return {};
     }
+    // A file, not a link to one: its changes go back to it.
+    struct stat made;
+    if (S_ISREG(original.st.st_mode) && !original.link && ::lstat(QFile::encodeName(copy).constData(), &made) == 0) {
+        auto watched = std::make_shared<Copy>();
+        watched->copy = copy;
+        watched->folder = QFile::decodeName(folder);
+        watched->original = QDir::cleanPath(path);
+        watched->source = original.st;
+        watched->seen = made;
+        watched->device = made.st_dev;
+        watched->context = context;
+        watched->unsaved = unsaved;
+        {
+            QMutexLocker locker(&copiesLock);
+            copies << watched;
+        }
+        QMetaObject::invokeMethod(instance(), [watched] { watch(watched); });
+    }
     return copy;
+}
+
+void Unlocked::saveCopies() {
+    QList<std::shared_ptr<Copy>> all;
+    {
+        QMutexLocker locker(&copiesLock);
+        all = copies;
+    }
+    // After what's under way, each once more. A few seconds at most: ending
+    // the helpers then ends what's still being written, which leaves the
+    // file as it was.
+    for (const auto &copy : std::as_const(all))
+        savers().start([copy] { save(copy, true); });
+    savers().waitForDone(5000);
 }
 
 bool Unlocked::isCopy(const QString &path) {
@@ -614,6 +783,18 @@ bool Unlocked::isCopy(const QString &path) {
 }
 
 void Unlocked::stopAll() {
+    // What was saved in another app a moment ago isn't lost.
+    saveCopies();
+    QList<std::shared_ptr<Copy>> forgotten;
+    {
+        QMutexLocker locker(&copiesLock);
+        forgotten.swap(copies);
+    }
+    for (const auto &copy : std::as_const(forgotten)) {
+        delete copy->settle;
+        copy->settle = nullptr;
+        copyWatcher()->removePaths({copy->copy, copy->folder});
+    }
     QList<std::shared_ptr<Session>> ended;
     {
         QMutexLocker locker(&sessionsLock);

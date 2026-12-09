@@ -11,6 +11,7 @@
 
 #include <cerrno>
 #include <climits>
+#include <cstdio>
 #include <csignal>
 #include <cstdlib>
 #include <cstring>
@@ -22,9 +23,11 @@
 #include <linux/openat2.h>
 #include <pwd.h>
 #include <sys/prctl.h>
+#include <sys/random.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
+#include <sys/xattr.h>
 #include <unistd.h>
 
 namespace P = UnlockProtocol;
@@ -220,6 +223,125 @@ bool rename(const std::string &from, const std::string &to) {
     return renamed ? done() : failed(error);
 }
 
+// The attributes `from` has, an ACL among them, given to `to` too; not a
+// file capability, which what's written now isn't trusted with.
+void copyAttributes(int from, int to) {
+    std::vector<char> names(65536), value(65536);
+    const ssize_t size = ::flistxattr(from, names.data(), names.size());
+    for (ssize_t i = 0; i < size; i += ssize_t(std::strlen(names.data() + i)) + 1) {
+        const char *name = names.data() + i;
+        if (std::strcmp(name, "security.capability") == 0)
+            continue;
+        const ssize_t length = ::fgetxattr(from, name, value.data(), value.size());
+        if (length >= 0)
+            ::fsetxattr(to, name, value.data(), size_t(length), 0);
+    }
+}
+
+bool sameFile(const struct stat &a, const struct stat &b) {
+    return a.st_dev == b.st_dev && a.st_ino == b.st_ino && a.st_size == b.st_size
+           && a.st_mtim.tv_sec == b.st_mtim.tv_sec && a.st_mtim.tv_nsec == b.st_mtim.tv_nsec;
+}
+
+// Puts what `data` holds in place of the regular file `leaf` in `parent`:
+// written as a file with no name, given the original's owner, permissions
+// and attributes, then named and renamed over it, so it's whole or not
+// changed at all, and a helper killed partway leaves nothing behind.
+// Another name for the same file keeps what it held.
+int replaceAt(int parent, const std::string &leaf, int data) {
+    const int original = ::openat(parent, leaf.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY | O_CLOEXEC);
+    if (original < 0)
+        return errno;
+    struct stat st;
+    if (::fstat(original, &st) != 0 || !S_ISREG(st.st_mode) || st.st_dev != rootDevice) {
+        ::close(original);
+        return EINVAL;
+    }
+    const int out = ::openat(parent, ".", O_TMPFILE | O_WRONLY | O_CLOEXEC, 0600);
+    if (out < 0) {
+        const int error = errno;
+        ::close(original);
+        return error;
+    }
+    int error = 0;
+    std::vector<char> buffer(1 << 20);
+    for (off_t at = 0; !error;) {
+        const ssize_t got = ::pread(data, buffer.data(), buffer.size(), at);
+        if (got < 0 && errno == EINTR)
+            continue;
+        if (got <= 0) {
+            error = got < 0 ? errno : 0;
+            break;
+        }
+        for (ssize_t put = 0; put < got && !error;) {
+            const ssize_t written = ::write(out, buffer.data() + put, size_t(got - put));
+            if (written > 0)
+                put += written;
+            else if (errno != EINTR)
+                error = written < 0 ? errno : EIO;
+        }
+        at += got;
+    }
+    if (!error && ::fchown(out, st.st_uid, st.st_gid) != 0)
+        error = errno;
+    // Not the ACL the folder gives new files: the original's, or none.
+    if (!error && ::fremovexattr(out, "system.posix_acl_access") != 0 && errno != ENODATA && errno != EOPNOTSUPP)
+        error = errno;
+    // Never set-user or set-group ID: what's written now wasn't trusted with it.
+    if (!error && ::fchmod(out, st.st_mode & 0777) != 0)
+        error = errno;
+    if (!error) {
+        copyAttributes(original, out);
+        if (::fsync(out) != 0)
+            error = errno;
+    }
+    // Still the file that was opened, as it was: nothing changed it meanwhile.
+    struct stat now;
+    if (!error && (::fstatat(parent, leaf.c_str(), &now, AT_SYMLINK_NOFOLLOW) != 0 || !sameFile(now, st)))
+        error = EBUSY;
+    std::string temporary;
+    bool named = false;
+    const std::string self = "/proc/self/fd/" + std::to_string(out);
+    for (int tries = 0; !error && !named && tries < 16; ++tries) {
+        unsigned char bytes[6];
+        if (::getrandom(bytes, sizeof bytes, 0) != ssize_t(sizeof bytes)) {
+            error = EIO;
+            break;
+        }
+        char hex[2 * sizeof bytes + 1];
+        for (size_t i = 0; i < sizeof bytes; ++i)
+            std::snprintf(hex + 2 * i, 3, "%02x", bytes[i]);
+        temporary = std::string(".folio-") + hex;
+        if (::linkat(AT_FDCWD, self.c_str(), parent, temporary.c_str(), AT_SYMLINK_FOLLOW) == 0)
+            named = true;
+        else if (errno != EEXIST)
+            error = errno;
+    }
+    if (!error && !named)
+        error = EEXIST;
+    ::close(original);
+    if (::close(out) != 0 && !error)
+        error = errno;
+    if (!error && ::renameat(parent, temporary.c_str(), parent, leaf.c_str()) != 0)
+        error = errno;
+    if (error && named)
+        ::unlinkat(parent, temporary.c_str(), 0);
+    return error;
+}
+
+bool replace(const std::string &path, int data) {
+    struct stat in;
+    if (::fstat(data, &in) != 0 || !S_ISREG(in.st_mode))
+        return failed(EINVAL);
+    std::string leaf;
+    const int parent = parentOf(path, &leaf);
+    if (parent < 0)
+        return failed(errno);
+    const int error = replaceAt(parent, leaf, data);
+    ::close(parent);
+    return error ? failed(error) : done();
+}
+
 // Removes `name` in `parent`, a folder with all it holds. Links are removed,
 // never followed, and another drive mounted inside is left alone.
 int removeAt(int parent, const char *name) {
@@ -350,6 +472,7 @@ void serve() {
         case P::MakeFolder: answered = paths.size() == 1 ? makeFolder(path(0)) : failed(EINVAL); break;
         case P::Rename: answered = paths.size() == 2 ? rename(path(0), path(1)) : failed(EINVAL); break;
         case P::Remove: answered = paths.size() == 1 ? remove(path(0)) : failed(EINVAL); break;
+        case P::Replace: answered = paths.size() == 1 && passed >= 0 ? replace(path(0), passed) : failed(EINVAL); break;
         case P::Connect:
             answered = passed >= 0 ? connect(passed) : failed(EINVAL);
             passed = -1;

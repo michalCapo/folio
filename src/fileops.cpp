@@ -2821,10 +2821,12 @@ QString FileOps::defaultAppFor(const QString &path) {
     return id;
 }
 
-QString FileOps::openInDefaultApp(const QString &shown) {
-    // Another app can't read an unlocked item: it gets a copy of it.
+QString FileOps::openInDefaultApp(const QString &shown, QObject *context,
+                                  const std::function<void(const QString &)> &unsaved) {
+    // Another app can't read an unlocked item: it gets a copy of it, whose
+    // changes Folio writes back.
     QString copyProblem;
-    const QString path = Unlocked::shareable(shown, &copyProblem);
+    const QString path = Unlocked::shareable(shown, &copyProblem, context, unsaved);
     if (path.isEmpty())
         return copyProblem;
     if (const QString problem = linkProblem(path); !problem.isEmpty())
@@ -2930,7 +2932,7 @@ QVariantList FileOps::allApps(const QString &path, const QString &knownMime) con
 
 void FileOps::openWith(const QString &shown, const QString &appId) {
     QString copyProblem;
-    const QString path = Unlocked::shareable(shown, &copyProblem);
+    const QString path = Unlocked::shareable(shown, &copyProblem, this, [this](const QString &problem) { emit failed(problem); });
     if (path.isEmpty()) {
         emit failed(copyProblem);
         return;
