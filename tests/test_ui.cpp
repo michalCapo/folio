@@ -1299,6 +1299,62 @@ private slots:
         QTRY_COMPARE(cursor(), home.filePath("files/file-10.txt"));
     }
 
+    void enterUnlocksAFolderTheUserMayNotOpen()
+    {
+        // With nothing to open, Enter in a folder the user may not open does
+        // what its Unlock button does, so no mouse is needed.
+        if (::geteuid() == 0)
+            QSKIP("root can read chmod 000 directories");
+        QTemporaryDir home, plugins;
+        const QString locked = home.filePath("locked");
+        QVERIFY(QDir().mkdir(locked));
+        QCOMPARE(::chmod(QFile::encodeName(locked).constData(), 0000), 0);
+        const auto restore = qScopeGuard([&] { ::chmod(QFile::encodeName(locked).constData(), 0755); });
+        Backend backend(home.path());
+        Theme theme(home.filePath("theme"));
+        Places places(home.path());
+        FileOps fileOps;
+        Plugins bundled("en", {plugins.path()}, home.filePath("folio.conf"));
+        Translator translator(home.filePath("language"), home.path());
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("chooser", static_cast<QObject *>(nullptr));
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("fileOps", &fileOps);
+        engine.rootContext()->setContextProperty("plugins", &bundled);
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("places", &places);
+        QQmlComponent component(&engine);
+        component.setData(R"(
+            import QtQuick
+            import QtQuick.Controls
+            ApplicationWindow {
+                width: 900; height: 620; visible: true
+                property string viewMode: "list"
+                property real zoom: 1
+                property bool split: false
+                property bool helpVisible: false
+                property var activePane: null
+                function raise() {}
+                function requestActivate() {}
+                FolderPane { id: pane; anchors.fill: parent; focus: true }
+                Component.onCompleted: activePane = pane
+            }
+        )", QUrl::fromLocalFile(sourceFolder() + "/EnterUnlocksTest.qml"));
+        std::unique_ptr<QObject> root(component.create());
+        QVERIFY2(root, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(root.get());
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        backend.navigate(locked);
+        QTRY_VERIFY(backend.folder()->denied() && !backend.folder()->loading());
+        QVERIFY(backend.canUnlock());
+        // The helper runs as the user here, and can't read it either.
+        Unlocked::command = {FOLIO_UNLOCK_HELPER_BUILT};
+        const auto forget = qScopeGuard([] { Unlocked::command.clear(); });
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY2(backend.message().startsWith("Couldn't unlock locked: "), qPrintable(backend.message()));
+    }
+
     void newFolderInAnEarlierColumnAsksItsName()
     {
         // The columns view makes a folder in whichever column was right-

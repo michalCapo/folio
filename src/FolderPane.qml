@@ -271,7 +271,8 @@ FocusScope {
     Shortcut { sequences: [StandardKey.ZoomIn, "Ctrl+="]; enabled: pane.viewKeys; onActivated: pane.zoomBy(1) }
     Shortcut { sequences: [StandardKey.ZoomOut]; enabled: pane.viewKeys; onActivated: pane.zoomBy(-1) }
     Shortcut { sequence: "Ctrl+0"; enabled: pane.viewKeys; onActivated: pane.zoom = 1 }
-    Shortcut { sequences: ["Return", "Enter"]; enabled: pane.keys; onActivated: if (pane.current.path) backend.open(pane.current.path) }
+    // In a folder the user may not open, nothing is selected: Enter unlocks it.
+    Shortcut { sequences: ["Return", "Enter"]; enabled: pane.keys; onActivated: if (pane.current.path) backend.open(pane.current.path); else if (unlockButton.visible) backend.unlock() }
     Shortcut { sequences: ["Backspace", "Alt+Up"]; enabled: pane.keys; onActivated: backend.goUp() }
     Shortcut { sequences: ["Alt+Left", "Back"]; enabled: pane.viewKeys; onActivated: backend.back() }
     Shortcut { sequences: ["Alt+Right", "Forward"]; enabled: pane.viewKeys; onActivated: backend.forward() }
@@ -583,11 +584,12 @@ FocusScope {
                 // A folder in home the user may not open can be unlocked
                 // with the password, which Omarchy asks for.
                 PlainButton {
+                    id: unlockButton
                     visible: bannerText.text === backend.folder.error && backend.folder.denied && !backend.folder.loading
                              && !backend.busy && backend.path.length > 0 && backend.canUnlock()
                     focusPolicy: Qt.NoFocus
                     implicitHeight: Math.max(Math.round(28 * theme.textScale), Math.ceil(implicitContentHeight) + 8)
-                    text: qsTr("Unlock")
+                    text: qsTr("Unlock") + "  ⏎"
                     onClicked: backend.unlock()
                 }
                 // File work can be stopped where it's shown. A click leaves
