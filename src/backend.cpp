@@ -1,6 +1,7 @@
 #include "backend.h"
 #include "fileops.h"
 #include "previewer.h"
+#include "unlocked.h"
 
 #include <QClipboard>
 #include <QCoreApplication>
@@ -19,7 +20,6 @@
 #include <QUrl>
 #include <QtConcurrent>
 #include <cerrno>
-#include <cstring>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -343,7 +343,7 @@ bool Backend::go(const QString &path, bool record, Arrival arrival, const QStrin
     }
     // A relative path (from a plugin) would be taken from wherever Folio
     // was started, which means nothing here.
-    if (!FolderModel::isView(clean) && (QDir::isRelativePath(clean) || !QFileInfo(clean).isDir())) {
+    if (!FolderModel::isView(clean) && (QDir::isRelativePath(clean) || !Unlocked::isFolder(clean))) {
         setMessage(tr("%1 isn't a folder.").arg(clean));
         return false;
     }
@@ -401,8 +401,7 @@ void Backend::open(const QString &path) {
         openItem(path);
         return;
     }
-    const QFileInfo info(path);
-    if (FolderModel::isView(path) || info.isDir()) {
+    if (FolderModel::isView(path) || Unlocked::isFolder(path)) {
         navigate(path);
         return;
     }
@@ -534,61 +533,24 @@ void Backend::unlock() {
     const QString folder = unlockTarget();
     const QString shown = path();
     const QString name = QFileInfo(folder).fileName();
-    // A folder of the user's own goes by its owner bits, which an ACL entry
-    // for the same user doesn't reach: they're opened without a password.
-    // Only this folder: what's in it keeps the modes it was given.
-    const QByteArray raw = QFile::encodeName(folder);
-    struct stat st;
-    if (::stat(raw.constData(), &st) == 0 && st.st_uid == ::getuid()) {
-        if (::chmod(raw.constData(), (st.st_mode | S_IRWXU) & 07777) != 0)
-            setMessage(tr("Couldn't unlock %1: %2").arg(name, QString::fromLocal8Bit(::strerror(errno))));
-        m_folder.reload();
-        return;
-    }
-    // GVfs's admin backend can't serve a folder to Folio by path: it keeps
-    // root's files away from FUSE. So the folder is opened up instead, by
-    // setfacl run as root through pkexec, whose password Omarchy asks for.
-    // It's given the real path, and -P leaves links below it alone. The
-    // folder's parents are the user's own, so only the user could swap one
-    // for a link meanwhile, and the user has the password anyway.
-    const QString user = "u:" + QString::number(::getuid()) + ":rwX";
-    auto *process = new QProcess(this);
-    m_unlock = process;
-    process->setProgram("pkexec");
-    process->setArguments({"setfacl", "-R", "-P", "-m", user + ",d:" + user, "--", folder});
-    // Its busy text sits with the plugins' runs, so a mount meanwhile
-    // neither hides it nor clears it.
+    // Folio reads it through a helper run as root, for as long as Folio
+    // runs: pkexec asks for the password each time, and nothing on disk
+    // changes, so nothing but this Folio can open it.
     const int run = ++m_lastRun;
     m_unlocking = run;
     m_runs.append({run, tr("Unlocking %1…").arg(name)});
     emit busyChanged();
-    const auto done = [this, run] {
+    Unlocked::start(shown, folder, this, [this, run, name, shown](const QString &problem, bool dismissed) {
         m_unlocking = 0;
         m_runs.removeIf([run](const auto &r) { return r.first == run; });
         emit busyChanged();
-    };
-    connect(process, &QProcess::finished, process, &QObject::deleteLater);
-    connect(process, &QProcess::finished, this, [this, process, name, shown, done](int code, QProcess::ExitStatus status) {
-        done();
-        // 126 is pkexec's answer when the password prompt was dismissed.
-        if (status == QProcess::NormalExit && code == 126)
+        if (dismissed)
             return;
-        if (status != QProcess::NormalExit || code != 0) {
-            const QString why = QString::fromLocal8Bit(process->readAllStandardError()).trimmed();
-            setMessage(tr("Couldn't unlock %1: %2").arg(name, why.isEmpty() ? tr("access denied") : why));
-        }
-        // Read again even after a failure: part of it may have opened.
-        if (path() == shown)
+        if (!problem.isEmpty())
+            setMessage(tr("Couldn't unlock %1: %2").arg(name, problem));
+        else if (path() == shown)
             m_folder.reload();
     });
-    connect(process, &QProcess::errorOccurred, this, [this, process, name, done](QProcess::ProcessError error) {
-        if (error != QProcess::FailedToStart)
-            return;
-        process->deleteLater();
-        done();
-        setMessage(tr("Couldn't unlock %1: %2").arg(name, process->errorString()));
-    });
-    process->start();
 }
 
 void Backend::arrive(const QString &folder) {
@@ -849,6 +811,35 @@ void Backend::describe(const QVariantMap &item, bool inTrash) {
         if (*latest != generation)
             return read;
         read.insert("path", path);
+        // An unlocked item, read through the helper: its permissions, and a
+        // picture's size or a text's opening lines, never cached on disk.
+        if (Unlocked::covers(path)) {
+            Unlocked::Item item;
+            if (!Unlocked::stat(path, &item) || !item.ok)
+                return read;
+            read.insert("permissions", permissionsText(item.st.st_mode));
+            if (!S_ISREG(item.st.st_mode))
+                return read;
+            if (kind == "image") {
+                QFile file;
+                if (Unlocked::open(file, path)) {
+                    QImageReader reader(&file);
+                    reader.setAutoTransform(true);
+                    QSize size;
+                    try {
+                        size = reader.size();
+                    } catch (...) {
+                    }
+                    if (size.isValid()) {
+                        read.insert("width", size.width());
+                        read.insert("height", size.height());
+                    }
+                }
+            } else if (Previewer::readsAsText(kind, mime)) {
+                read.insert("text", Previewer::readText(path, 6000).section('\n', 0, 40));
+            }
+            return read;
+        }
         const QByteArray encoded = QFile::encodeName(path);
         struct statx stx{};
         bool haveStat = false;
@@ -977,10 +968,6 @@ Backend::~Backend() {
         m_preview.terminate();
         m_preview.waitForFinished(1000);
     }
-    // An unlock still asking for the password, or setting the ACL as root,
-    // is left to finish on its own rather than waited for.
-    if (m_unlock)
-        m_unlock->setParent(nullptr);
 }
 
 QString Backend::trashPath() const {
@@ -1083,6 +1070,11 @@ void Backend::togglePreview(const QString &path) {
     }
     if (path.isEmpty())
         return;
+    // The window is a Folio of its own, which the folder isn't unlocked for.
+    if (Unlocked::covers(path)) {
+        setMessage(tr("An unlocked folder can't be shown in the preview window."));
+        return;
+    }
     QStringList args{"preview", "--follow", "--sort", m_folder.sortMode()};
     if (m_folder.foldersFirst())
         args << "--folders-first";

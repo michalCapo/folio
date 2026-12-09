@@ -2,7 +2,6 @@
 
 #include <QCache>
 #include <QObject>
-#include <QPointer>
 #include <QProcess>
 #include <QStringList>
 #include <QTimer>
@@ -13,6 +12,7 @@
 #include "places.h"
 #include "plugins.h"
 #include "previewer.h"
+#include "unlocked.h"
 
 class FileOps;
 
@@ -105,14 +105,13 @@ public:
     Q_INVOKABLE void perform(const QString &plugin, const QString &action, const QStringList &paths,
                              const QString &target = {});
     Q_INVOKABLE void dismissMessage();
-    // Gives the user lasting access to the folder shown, which they may not
-    // open, once Omarchy has the password: an ACL entry for them on it and
-    // everything in it, and a default one that new items usually inherit.
-    // Only inside home, where the folder is the user's own business, as
-    // its real path says, links followed.
+    // Opens the folder shown, which the user may not open, for this Folio
+    // alone and while it runs, once Omarchy has the password (see
+    // Unlocked). Only inside home, as its real path says, links followed.
     Q_INVOKABLE void unlock();
     Q_INVOKABLE bool canUnlock() const {
-        return !m_unlocking && m_folder.denied() && !m_folder.loading() && !unlockTarget().isEmpty();
+        return !m_unlocking && m_folder.denied() && !m_folder.loading() && !unlockTarget().isEmpty()
+               && !Unlocked::covers(path());
     }
     bool unlocking() const { return m_unlocking != 0; }
     Q_INVOKABLE void clearRecents();
@@ -266,7 +265,6 @@ private:
     bool m_mountBare = false;
     // The unlock running, by its run in m_runs; 0 when none is.
     int m_unlocking = 0;
-    QPointer<QProcess> m_unlock;
     // The plugin actions running, each with its busy text, oldest first.
     QList<std::pair<int, QString>> m_runs;
     int m_lastRun = 0;

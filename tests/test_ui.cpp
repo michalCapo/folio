@@ -1108,13 +1108,19 @@ private slots:
         backend.navigate(locked);
         QTRY_VERIFY(backend.folder()->denied() && !backend.folder()->loading());
         QVERIFY(backend.canUnlock());
-        // The user's own folder opens by its owner bits, with no password.
+        // Unlocking starts the helper (here as the user, not through
+        // pkexec), which can't read it either: that's said, and the folder
+        // keeps its permissions, as it does whatever happens.
+        Unlocked::command = {FOLIO_UNLOCK_HELPER_BUILT};
         backend.unlock();
-        QVERIFY(!backend.unlocking());
-        QVERIFY(QFileInfo(locked).isReadable());
-        QTRY_VERIFY(!backend.folder()->loading() && !backend.folder()->denied());
-        QVERIFY(backend.message().isEmpty());
+        QVERIFY(backend.unlocking());
         QVERIFY(!backend.canUnlock());
+        QTRY_VERIFY(!backend.unlocking());
+        QVERIFY2(backend.message().startsWith("Couldn't unlock locked: "), qPrintable(backend.message()));
+        QVERIFY(!Unlocked::covers(locked));
+        QCOMPARE(QFileInfo(locked).permissions() & 0x7777, QFileDevice::Permissions());
+        QVERIFY(backend.canUnlock());
+        Unlocked::command.clear();
         backend.navigate("/");
         QVERIFY(!backend.canUnlock());
         QTemporaryDir elsewhere;

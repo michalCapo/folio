@@ -160,7 +160,8 @@ FocusScope {
     Binding { target: backend.folder; property: "filter"; value: chooser ? chooser.patterns : [] }
     function deleteSelected() {
         const paths = pane.selectedPaths()
-        if (pane.inTrash)
+        // An unlocked folder has no trash: Delete deletes for good.
+        if (pane.inTrash || fileOps.isUnlocked(backend.path))
             confirmDelete(paths)
         else
             fileOps.trash(paths)
