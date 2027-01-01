@@ -7213,12 +7213,24 @@ private slots:
         QCOMPARE(marked(), QStringList({"file-1.txt"}));
         QTest::keyClick(f.window, next, Qt::ShiftModifier);
         QCOMPARE(marked(), QStringList({"file-1.txt", "file-3.txt", "file-4.txt"}));
+        // The range starts at the cursor, not at the item marked last.
+        QTest::keyClick(f.window, Qt::Key_Escape);
+        QTest::keyClick(f.window, Qt::Key_G);
+        QTest::keyClick(f.window, Qt::Key_G);
+        QTest::keyClick(f.window, Qt::Key_Space);
+        for (int i = 0; i < 3; ++i)
+            QTest::keyClick(f.window, next);
+        QTest::keyClick(f.window, next, Qt::ShiftModifier);
+        QCOMPARE(marked(), QStringList({"a-folder", "file-3.txt", "file-4.txt"}));
 
-        // Escape lets go of them, and moving selects again.
+        // Escape lets go of them, and a range or a move starts there.
         QTest::keyClick(f.window, Qt::Key_Escape);
         QCOMPARE(marked(), QStringList({"file-4.txt"}));
+        QTest::keyClick(f.window, previous, Qt::ShiftModifier);
+        QCOMPARE(marked(), QStringList({"file-3.txt", "file-4.txt"}));
         QTest::keyClick(f.window, previous);
-        QCOMPARE(marked(), QStringList({"file-3.txt"}));
+        QCOMPARE(marked(), QStringList({"file-2.txt"}));
+        QTest::keyClick(f.window, next);
 
         // So it does with a single one marked.
         QTest::keyClick(f.window, Qt::Key_Space);
@@ -7226,6 +7238,58 @@ private slots:
         QCOMPARE(marked(), QStringList({"file-3.txt"}));
         QTest::keyClick(f.window, Qt::Key_Escape);
         QCOMPARE(marked(), QStringList({"file-4.txt"}));
+
+        // With the last one taken out, moving selects again, so Delete has
+        // nothing to act on that doesn't show.
+        QTest::keyClick(f.window, Qt::Key_Space);
+        QTest::keyClick(f.window, Qt::Key_Space);
+        QCOMPARE(marked(), QStringList());
+        QTest::keyClick(f.window, previous);
+        QCOMPARE(marked(), QStringList({"file-3.txt"}));
+
+        // The preview going on to another file, the folder read again and
+        // another view all keep the marks and go on marking.
+        QTest::keyClick(f.window, Qt::Key_Space);
+        f.backend->previewSaid(dir.filePath("file-1.txt"));
+        QCOMPARE(at(), 1);
+        QTest::keyClick(f.window, Qt::Key_Space);
+        const QStringList both({"file-1.txt", "file-3.txt"});
+        QCOMPARE(marked(), both);
+        write(dir.filePath("b-new.txt"), "x");
+        QTRY_COMPARE(folder->rowCount(), 7);
+        QTRY_COMPARE(at(), 2);
+        f.window->setProperty("viewMode", mode == "list" ? "grid" : "list");
+        QTRY_VERIFY(f.pane->property("keys").toBool());
+        QTest::keyClick(f.window, mode == "list" ? Qt::Key_L : Qt::Key_J);
+        QCOMPARE(at(), 3);
+        QCOMPARE(marked(), both);
+
+        // The menu from the keyboard is about the marked ones, as Delete is.
+        QTest::keyClick(f.window, Qt::Key_Return, Qt::AltModifier);
+        QObject *menu = nullptr;
+        const auto findMenu = [&] {
+            for (QObject *object : f.window->findChildren<QObject *>())
+                if (object->property("forSelection").isValid() && object->property("visible").toBool())
+                    return object;
+            return static_cast<QObject *>(nullptr);
+        };
+        QTRY_VERIFY((menu = findMenu()));
+        QStringList acted = menu->property("paths").toStringList();
+        acted.sort();
+        QCOMPARE(acted, QStringList({dir.filePath("file-1.txt"), dir.filePath("file-3.txt")}));
+        QVERIFY(QMetaObject::invokeMethod(menu, "close"));
+        QTRY_VERIFY(!menu->property("visible").toBool());
+        QTRY_VERIFY(f.pane->property("keys").toBool());
+
+        // Narrowing keeps those still shown.
+        typeText(f.window, QStringLiteral("3"));
+        QTRY_COMPARE(folder->rowCount(), 1);
+        QCOMPARE(marked(), QStringList({"file-3.txt"}));
+        QTest::keyClick(f.window, Qt::Key_Escape);
+        QTRY_COMPARE(folder->rowCount(), 7);
+        QCOMPARE(marked(), QStringList({"file-3.txt"}));
+        QVERIFY(f.pane->property("marking").toBool());
+        QMetaObject::invokeMethod(f.pane, "focusView");
 
         // Another folder starts with nothing marked.
         QTest::keyClick(f.window, Qt::Key_Space);

@@ -2799,6 +2799,11 @@ private slots:
         QTest::keyClick(window, Qt::Key_H);
         QTRY_COMPARE(previewer.index(), 0);
 
+        // Shift+Space closes what Space does: the shortcuts first.
+        window->setProperty("helpVisible", true);
+        QTest::keyClick(window, Qt::Key_Space, Qt::ShiftModifier);
+        QVERIFY(!window->property("helpVisible").toBool());
+
         window->close();
     }
 
