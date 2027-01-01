@@ -20,7 +20,11 @@ QtObject {
     // above it (a folder opening in the list's tree): it can be on the
     // other side of them from the cursor.
     property string anchorPath: ""
+    // What was marked when the range from the anchor began, which stays so as
+    // the range grows and shrinks (see marking).
+    property var before: null
     function setAnchor(row) {
+        before = null
         anchor = row
         anchorPath = row >= 0 ? (backend.folder.get(row).path || "") : ""
     }
@@ -265,7 +269,16 @@ QtObject {
         if (anchor < 0)
             setAnchor(Math.max(0, view.currentIndex))
         moveTo(index)
-        backend.folder.selectRange(anchor, index, marking)
+        if (marking) {
+            if (!before)
+                before = backend.folder.selectedPaths()
+            const rows = before.map(path => backend.folder.indexOfPath(path)).filter(row => row >= 0)
+            for (let row = Math.min(anchor, index); row <= Math.max(anchor, index); ++row)
+                rows.push(row)
+            backend.folder.selectRows(rows)
+        } else {
+            backend.folder.selectRange(anchor, index, false)
+        }
         view.positionViewAtIndex(index, ListView.Contain)
     }
 
