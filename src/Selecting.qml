@@ -33,7 +33,7 @@ QtObject {
             anchor = backend.folder.indexOfPath(anchorPath)
     }
     // Set while the cursor is moved on purpose, so moving it doesn't also
-    // reset the selection.
+    // reset the selection, and while a range is, so that it can shrink again.
     property bool quiet: false
 
     function moveTo(index) {
@@ -59,7 +59,13 @@ QtObject {
     readonly property Connections selectionChanges: Connections {
         target: backend.folder
         ignoreUnknownSignals: true
-        function onSelectionChanged() { if (backend.folder.selectedCount === 0) selecting.marking = false }
+        function onSelectionChanged() {
+            // Changed by something else (Ctrl+A, say): a range goes on from that.
+            if (!selecting.quiet)
+                selecting.before = null
+            if (backend.folder.selectedCount === 0)
+                selecting.marking = false
+        }
     }
     // Space with Vim's keys: the first marks the cursor's item, and the next
     // ones add or remove the one the cursor is on.
@@ -275,7 +281,9 @@ QtObject {
             const rows = before.map(path => backend.folder.indexOfPath(path)).filter(row => row >= 0)
             for (let row = Math.min(anchor, index); row <= Math.max(anchor, index); ++row)
                 rows.push(row)
+            quiet = true
             backend.folder.selectRows(rows)
+            quiet = false
         } else {
             backend.folder.selectRange(anchor, index, false)
         }

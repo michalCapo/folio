@@ -7226,6 +7226,12 @@ private slots:
         // Going back, it shrinks, and what was marked before it stays.
         QTest::keyClick(f.window, previous, Qt::ShiftModifier);
         QCOMPARE(marked(), QStringList({"a-folder", "file-3.txt", "file-4.txt"}));
+        // Selecting everything in between isn't undone by it.
+        QTest::keyClick(f.window, Qt::Key_A, Qt::ControlModifier);
+        QCOMPARE(folder->selectedCount(), 6);
+        QTest::keyClick(f.window, previous, Qt::ShiftModifier);
+        QCOMPARE(folder->selectedCount(), 6);
+        QTest::keyClick(f.window, next, Qt::ShiftModifier);
 
         // Escape lets go of them, and a range or a move starts there.
         QTest::keyClick(f.window, Qt::Key_Escape);
