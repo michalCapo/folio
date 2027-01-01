@@ -41,10 +41,10 @@ Rectangle {
     readonly property bool mirrored: LayoutMirroring.enabled
     property var groups: [
         { title: qsTr("Moving around"), shortcuts: [
-            [qsTr("Move the selection"), [["←", "↑", "→", "↓"]]],
+            [qsTr("Move the selection"), [["←", "↑", "→", "↓"]].concat(vimKeys ? [["h", "j", "k", "l"]] : [])],
             [qsTr("Into a folder / back out"), mirrored ? [["←"], ["→"]] : [["→"], ["←"]]],
             [qsTr("A screenful up or down"), [["Page Up"], ["Page Down"]]],
-            [qsTr("First or last item"), [["Home"], ["End"]]],
+            [qsTr("First or last item"), [["Home"], ["End"]].concat(vimKeys ? [["gg"], ["G"]] : [])],
             [qsTr("Open"), [["⏎"]]],
             [qsTr("Go to the parent folder"), [["Backspace"]]],
             [qsTr("Back / forward"), [["Alt", "←"], ["Alt", "→"]]],

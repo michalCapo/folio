@@ -4737,11 +4737,13 @@ private slots:
         Theme theme(dir.filePath("theme"));
         QmlTestHost host(nullptr, false);
         host.setContextProperty("theme", &theme);
+        host.setContextProperty("backend", QVariantMap{{"vimKeys", true}});
         QVERIFY2(host.loadUrl(QUrl("qrc:/FolioUI/HelpOverlay.qml")), qPrintable(host.lastError));
         QVERIFY2(host.warnings.isEmpty(), qPrintable(host.warnings.join('\n')));
 
         const QVariantList groups = host.root->property("groups").toList();
         bool foundHomeEnd = false;
+        bool foundMoveSelection = false;
         bool foundAltD = false;
         bool foundSortOrder = false;
         bool foundFoldersFirst = false;
@@ -4752,8 +4754,14 @@ private slots:
                 const QVariantList row = rowVar.toList();
                 const QString label = row.value(0).toString();
                 const QVariantList ways = row.value(1).toList();
-                if (title == QStringLiteral("Moving around") && label == QStringLiteral("First or last item")) {
-                    const QVariantList expected{QVariantList{"Home"}, QVariantList{"End"}};
+                if (title == QStringLiteral("Moving around") && label == QStringLiteral("Move the selection")) {
+                    const QVariantList expected{QVariantList{"←", "↑", "→", "↓"},
+                                                QVariantList{"h", "j", "k", "l"}};
+                    QCOMPARE(ways, expected);
+                    foundMoveSelection = true;
+                } else if (title == QStringLiteral("Moving around") && label == QStringLiteral("First or last item")) {
+                    const QVariantList expected{QVariantList{"Home"}, QVariantList{"End"},
+                                                QVariantList{"gg"}, QVariantList{"G"}};
                     QCOMPARE(ways, expected);
                     foundHomeEnd = true;
                 } else if (title == QStringLiteral("Moving around") && label == QStringLiteral("Type a path or a server's address")) {
@@ -4771,6 +4779,7 @@ private slots:
                 }
             }
         }
+        QVERIFY(foundMoveSelection);
         QVERIFY(foundHomeEnd);
         QVERIFY(foundAltD);
         QVERIFY(foundSortOrder);
