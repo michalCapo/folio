@@ -7051,6 +7051,208 @@ private slots:
         QVERIFY2(host.warnings.isEmpty(), qPrintable(host.warnings.join("\n")));
     }
 
+    void vimKeysKeepMultiSelect_data()
+    {
+        ctrlSpaceAddsTheCursorsItem_data();
+    }
+
+    // vimKeys=true: the letters move and extend as the arrows do, and
+    // Ctrl+Space and Ctrl+click still pick items one by one.
+    void vimKeysKeepMultiSelect()
+    {
+        QFETCH(QString, viewType);
+        QTemporaryDir home;
+        for (int i = 0; i < 6; ++i)
+            write(home.filePath(QString("file-%1.txt").arg(i)), "x");
+        Backend backend(home.path());
+        backend.navigate(home.path());
+        QTRY_COMPARE(backend.folder()->rowCount(), 6);
+
+        QSettings().setValue("vimKeys", true);
+        VimKeys::install(qApp);
+        auto removeKeys = qScopeGuard([] {
+            delete qApp->findChild<VimKeys *>(QString(), Qt::FindDirectChildrenOnly);
+        });
+
+        Theme theme(home.filePath("theme"));
+        FileOps fileOps;
+        Translator translator(home.filePath("language"), home.path());
+        Thumbnails thumbnails(home.filePath("cache"), {home.filePath("none")});
+        QmlTestHost host(&thumbnails);
+        host.setContextProperty("backend", &backend);
+        host.setContextProperty("theme", &theme);
+        host.setContextProperty("fileOps", &fileOps);
+        host.setContextProperty("translator", &translator);
+        host.setContextProperty("plugins", QVariantMap{{"views", QVariantMap{}}});
+
+        // One item a row in the grid too, so j is the next item in every view.
+        QVERIFY2(host.loadData(QString(R"(
+            import QtQuick
+            Window {
+                width: "%1" === "FolderGrid" ? 200 : 720; height: 1200; visible: true
+                property alias cursor: folderView.currentIndex
+                %1 {
+                    id: folderView
+                    anchors.fill: parent
+                    Component.onCompleted: focusView()
+                }
+                function selectRow(row) { folderView.select(row, false) }
+            }
+        )").arg(viewType).toUtf8(), QUrl::fromLocalFile(sourceFolder() + "/VimKeysMultiSelectTest.qml"), true),
+                 qPrintable(host.lastError));
+        QObject *root = host.root.get();
+        QQuickWindow *window = host.window;
+        FolderModel *folder = backend.folder();
+        auto names = [folder] {
+            QStringList list;
+            for (const QString &path : folder->selectedPaths())
+                list << QFileInfo(path).fileName();
+            list.sort();
+            return list;
+        };
+
+        // j selects what it lands on; Ctrl+↓ and Ctrl+Space add another.
+        QVERIFY(QMetaObject::invokeMethod(root, "selectRow", Q_ARG(QVariant, 0)));
+        QTest::keyClick(window, Qt::Key_J);
+        QCOMPARE(root->property("cursor").toInt(), 1);
+        QCOMPARE(names(), QStringList({"file-1.txt"}));
+        QTest::keyClick(window, Qt::Key_Down, Qt::ControlModifier);
+        QTest::keyClick(window, Qt::Key_Down, Qt::ControlModifier);
+        QTest::keyClick(window, Qt::Key_Space, Qt::ControlModifier);
+        QCOMPARE(root->property("cursor").toInt(), 3);
+        QCOMPARE(names(), QStringList({"file-1.txt", "file-3.txt"}));
+
+        // Ctrl+click adds one more, and again takes it out.
+        const QString clicked = home.filePath("file-5.txt");
+        QQuickItem *item = nullptr;
+        QTRY_VERIFY((item = findVisibleItem(window->contentItem(), [&](QQuickItem *candidate) {
+            return candidate->property("path").toString() == clicked;
+        })));
+        const QPoint center = item->mapToScene(QPointF(item->width() / 2, item->height() / 2)).toPoint();
+        QTest::mouseClick(window, Qt::LeftButton, Qt::ControlModifier, center);
+        QTRY_COMPARE(names(), QStringList({"file-1.txt", "file-3.txt", "file-5.txt"}));
+        QTest::mouseClick(window, Qt::LeftButton, Qt::ControlModifier, center);
+        QTRY_COMPARE(names(), QStringList({"file-1.txt", "file-3.txt"}));
+
+        // k goes back to selecting one; Shift+K extends from there.
+        QTest::keyClick(window, Qt::Key_K);
+        QCOMPARE(names(), QStringList({"file-4.txt"}));
+        QTest::keyClick(window, Qt::Key_K, Qt::ShiftModifier);
+        QTest::keyClick(window, Qt::Key_K, Qt::ShiftModifier);
+        QCOMPARE(names(), QStringList({"file-2.txt", "file-3.txt", "file-4.txt"}));
+        QVERIFY2(host.warnings.isEmpty(), qPrintable(host.warnings.join("\n")));
+    }
+
+    // vimKeys=true: Space marks items one by one, j and k move between them
+    // without losing the marks, and Shift+Space previews.
+    void vimKeysSpaceMarksItems_data()
+    {
+        QTest::addColumn<QString>("mode");
+        QTest::newRow("columns") << QStringLiteral("columns");
+        QTest::newRow("list") << QStringLiteral("list");
+        QTest::newRow("grid") << QStringLiteral("grid");
+    }
+
+    void vimKeysSpaceMarksItems()
+    {
+        QFETCH(QString, mode);
+        QSettings().setValue("vimKeys", true);
+        VimKeys::install(qApp);
+        auto removeKeys = qScopeGuard([] { delete qApp->findChild<VimKeys *>(QString(), Qt::FindDirectChildrenOnly); });
+
+        QTemporaryDir dir;
+        QVERIFY(QDir(dir.path()).mkpath("a-folder"));
+        write(dir.filePath("a-folder/inside.txt"), "x");
+        for (int i = 1; i < 6; ++i)
+            write(dir.filePath(QString("file-%1.txt").arg(i)), "x");
+        FolioWindowFixture f(dir.path(), dir.path(), mode, QSize(1000, 640), 6);
+        QVERIFY(f.ready);
+        FolderModel *folder = f.backend->folder();
+        QMetaObject::invokeMethod(f.pane, "focusView");
+        QTRY_VERIFY(f.pane->property("fileKeys").toBool());
+        QTRY_COMPARE(f.pane->property("currentIndex").toInt(), 0);
+        const auto at = [&] { return f.pane->property("currentIndex").toInt(); };
+        const auto marked = [&] {
+            QStringList list;
+            for (const QString &path : folder->selectedPaths())
+                list << QFileInfo(path).fileName();
+            list.sort();
+            return list;
+        };
+        // The next and the previous item: in the grid they're beside each other.
+        const Qt::Key next = mode == "grid" ? Qt::Key_L : Qt::Key_J;
+        const Qt::Key previous = mode == "grid" ? Qt::Key_H : Qt::Key_K;
+
+        // Before the first Space, moving selects what it lands on.
+        QTest::keyClick(f.window, next);
+        QCOMPARE(marked(), QStringList({"file-1.txt"}));
+
+        // Space marks it, and moving keeps the mark.
+        QTest::keyClick(f.window, Qt::Key_Space);
+        QTest::keyClick(f.window, next);
+        QTest::keyClick(f.window, next);
+        QCOMPARE(at(), 3);
+        QCOMPARE(marked(), QStringList({"file-1.txt"}));
+        QTest::keyClick(f.window, Qt::Key_Space);
+        QCOMPARE(marked(), QStringList({"file-1.txt", "file-3.txt"}));
+
+        // gg and G keep the marks too.
+        QTest::keyClick(f.window, Qt::Key_G);
+        QTest::keyClick(f.window, Qt::Key_G);
+        QCOMPARE(at(), 0);
+        QKeyEvent end(QEvent::KeyPress, Qt::Key_G, Qt::ShiftModifier, "G");
+        QCoreApplication::sendEvent(f.window, &end);
+        QCOMPARE(at(), 5);
+        QCOMPARE(marked(), QStringList({"file-1.txt", "file-3.txt"}));
+
+        // Space on a marked item takes it out; Shift adds a range.
+        QTest::keyClick(f.window, previous);
+        QTest::keyClick(f.window, previous);
+        QTest::keyClick(f.window, Qt::Key_Space);
+        QCOMPARE(marked(), QStringList({"file-1.txt"}));
+        QTest::keyClick(f.window, next, Qt::ShiftModifier);
+        QCOMPARE(marked(), QStringList({"file-1.txt", "file-3.txt", "file-4.txt"}));
+
+        // Escape lets go of them, and moving selects again.
+        QTest::keyClick(f.window, Qt::Key_Escape);
+        QCOMPARE(marked(), QStringList({"file-4.txt"}));
+        QTest::keyClick(f.window, previous);
+        QCOMPARE(marked(), QStringList({"file-3.txt"}));
+
+        // So it does with a single one marked.
+        QTest::keyClick(f.window, Qt::Key_Space);
+        QTest::keyClick(f.window, next);
+        QCOMPARE(marked(), QStringList({"file-3.txt"}));
+        QTest::keyClick(f.window, Qt::Key_Escape);
+        QCOMPARE(marked(), QStringList({"file-4.txt"}));
+
+        // Another folder starts with nothing marked.
+        QTest::keyClick(f.window, Qt::Key_Space);
+        f.backend->navigate(dir.filePath("a-folder"));
+        QTRY_COMPARE(marked(), QStringList({"inside.txt"}));
+        QTRY_VERIFY(!f.pane->property("marking").toBool());
+
+        // Space left the preview alone; Shift+Space is its key.
+        QVERIFY(!f.backend->previewing());
+        QTest::keyClick(f.window, Qt::Key_Space, Qt::ShiftModifier);
+        QVERIFY(f.backend->previewing());
+    }
+
+    // Without vimKeys, Space is the preview's, and marks nothing.
+    void spacePreviewsWithoutVimKeys()
+    {
+        QTemporaryDir dir;
+        write(dir.filePath("a.txt"), "x");
+        FolioWindowFixture f(dir.path(), dir.path(), QStringLiteral("list"), QSize(1000, 640), 1);
+        QVERIFY(f.ready);
+        QMetaObject::invokeMethod(f.pane, "focusView");
+        QTRY_VERIFY(f.pane->property("fileKeys").toBool());
+        QTRY_COMPARE(f.pane->property("currentIndex").toInt(), 0);
+        QTest::keyClick(f.window, Qt::Key_Space);
+        QVERIFY(f.backend->previewing());
+        QVERIFY(!f.pane->property("marking").toBool());
+    }
+
     void ctrlArrowsMoveHorizontallyInMultiColumnGrid()
     {
         QTemporaryDir home;

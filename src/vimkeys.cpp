@@ -22,6 +22,10 @@ void VimKeys::install(QObject *app) {
         app->installEventFilter(new VimKeys(app));
 }
 
+bool VimKeys::installed() {
+    return qGuiApp->findChild<VimKeys *>(QString(), Qt::FindDirectChildrenOnly);
+}
+
 // Whether the window's keys go into a text field.
 static bool typing(QWindow *window) {
     QObject *focus = window->focusObject();

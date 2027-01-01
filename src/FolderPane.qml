@@ -211,7 +211,10 @@ FocusScope {
             backend.showMessage(problem)
     }
 
-    Shortcut { sequence: "Space"; enabled: pane.fileKeys; onActivated: backend.togglePreview(pane.current.path || "") }
+    // With Vim's keys on, Space marks items and Shift+Space previews.
+    Shortcut { sequence: "Space"; enabled: pane.fileKeys; onActivated: backend.vimKeys ? view.item.mark() : backend.togglePreview(pane.current.path || "") }
+    Shortcut { sequence: "Shift+Space"; enabled: pane.fileKeys && !!backend.vimKeys; onActivated: backend.togglePreview(pane.current.path || "") }
+    readonly property bool marking: !!(view.item && view.item.marking)
     Shortcut { sequences: [StandardKey.Copy]; enabled: pane.fileKeys; onActivated: fileOps.copy(pane.selectedPaths()) }
     // Ctrl+X alone: StandardKey.Cut is Shift+Delete too on Linux, which
     // deletes for good here.
@@ -237,14 +240,16 @@ FocusScope {
     Shortcut {
         sequence: "Escape"
         enabled: pane.keys && fileOps.busy.length === 0
-                 && (backend.message.length > 0 || backend.folder.selectedCount > 1
+                 && (backend.message.length > 0 || backend.folder.selectedCount > 1 || pane.marking
                      || backend.folder.query.length > 0 || backend.folder.narrow.length > 0)
         onActivated: {
             if (backend.message.length > 0)
                 backend.dismissMessage()
-            else if (backend.folder.selectedCount > 1)
+            else if (backend.folder.selectedCount > 1 || pane.marking) {
+                if (pane.marking)
+                    view.item.marking = false
                 backend.folder.selectOnly(view.item ? view.item.currentIndex : -1)
-            else
+            } else
                 pathBar.endSearch()
         }
     }

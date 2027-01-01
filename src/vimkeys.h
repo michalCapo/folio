@@ -9,7 +9,8 @@
 // going into a text field (the path bar, a search, a rename) stay letters,
 // and so does every other letter: it still narrows the folder. A key that
 // is a shortcut of its own keeps it: K plays and pauses a video or a song
-// in the preview.
+// in the preview. Space, which marks items one by one, is the folder
+// pane's own (see Selecting.mark).
 class VimKeys : public QObject {
     Q_OBJECT
 
@@ -18,6 +19,7 @@ public:
 
     // Installs the keys on the application when the setting is on.
     static void install(QObject *app);
+    static bool installed();
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;

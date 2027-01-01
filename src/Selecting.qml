@@ -43,6 +43,21 @@ QtObject {
         cursorPath = view.currentIndex >= 0 ? (backend.folder.get(view.currentIndex).path || "") : ""
     }
 
+    // Marking items one by one with Vim's keys: Space turns it on, and while
+    // it's on the cursor moves without touching the selection. Selecting one
+    // item anew (a click, another folder) ends it, as Escape does.
+    property bool marking: false
+    // Space with Vim's keys: the first marks the cursor's item, and the next
+    // ones add or remove the one the cursor is on.
+    function mark() {
+        if (view.currentIndex < 0)
+            return
+        if (marking || !backend.folder.isSelected(view.currentIndex))
+            backend.folder.toggleSelected(view.currentIndex)
+        setAnchor(view.currentIndex)
+        marking = true
+    }
+
     // The cursor moved by the keyboard (or the view itself).
     function cursorMoved() {
         if (quiet)
@@ -54,8 +69,10 @@ QtObject {
                 anchor = backend.folder.indexOfPath(anchorPath)
             return
         }
-        backend.folder.selectOnly(view.currentIndex)
-        setAnchor(view.currentIndex)
+        if (!marking) {
+            backend.folder.selectOnly(view.currentIndex)
+            setAnchor(view.currentIndex)
+        }
         view.positionViewAtIndex(view.currentIndex, ListView.Contain)
         placed()
     }
@@ -74,6 +91,7 @@ QtObject {
             backend.folder.toggleSelected(index)
             setAnchor(index)
         } else {
+            marking = false
             backend.folder.selectOnly(index)
             setAnchor(index)
         }
@@ -115,6 +133,8 @@ QtObject {
                  : Math.max(0, Math.min(view.count - 1, from + (event.key === Qt.Key_PageUp ? -pageStep : pageStep)))
         if (event.modifiers & Qt.ShiftModifier)
             extendTo(to)
+        else if (marking)
+            view.currentIndex = to
         else
             select(to, false)
         return true
@@ -234,13 +254,14 @@ QtObject {
         if (anchor < 0)
             setAnchor(Math.max(0, view.currentIndex))
         moveTo(index)
-        backend.folder.selectRange(anchor, index, false)
+        backend.folder.selectRange(anchor, index, marking)
         view.positionViewAtIndex(index, ListView.Contain)
     }
 
     // No cursor, as a click on empty space leaves it. What's selected (by
     // Ctrl+A or the rubber band since) stays selected.
     function letGo() {
+        marking = false
         moveTo(-1)
         setAnchor(-1)
     }
@@ -251,6 +272,7 @@ QtObject {
         const index = row >= 0 ? row : (view.count > 0 ? 0 : -1)
         moveTo(index)
         if (!(keep && backend.folder.selectedCount > 0)) {
+            marking = false
             backend.folder.selectOnly(index)
             setAnchor(index)
         }
